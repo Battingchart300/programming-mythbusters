@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Programming Mythbusters reproducible benchmarks.">
+  <title>Data layout in memory does not matter</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap topbar">
+      <a href="./index.html" class="brand">Programming Mythbusters</a>
+      <nav aria-label="Page"><a href="./index.html">All myths</a><a href="#results">Results</a><a href="#verdict">Verdict</a></nav>
+    </div>
+    <div class="wrap hero"><h1 class="detail-title">Data layout in memory does not matter</h1><span class="badge busted">BUSTED</span></div>
+  </header>
+  <main class="wrap">
+<section id="hypothesis"><h2>Hypothesis</h2><p>Data layout in memory does not matter.</p></section>
+<section id="method"><h2>Method</h2>
+  <p>Sum field zero over 1,000,000 Rust records, each with eight u64 fields. Array-of-structs visits one field at a 64-byte stride. Struct-of-arrays visits contiguous 8-byte values. Construction is outside timing. Both inputs carry the same values. Contiguous access uses more of each cache line and can enable vectorization. Cache counters are not measured.</p><p>Rust Instant and Python perf_counter_ns measure wall time. One pilot invocation sets iterations for a target batch of 1 ms, then the harness warms each case for at least 15 ms total before sampling. GC is disabled for Python timing. Cases run in blocks. Ratios compare medians.</p>
+  <p class="run">Reference run · <time datetime="2026-12-04T09:30:40.815331+00:00">2026-12-04</time></p>
+</section>
+<section id="results"><h2>Results</h2>
+  <p>Speedup divides the first variant median by the displayed variant median for each workload.</p>
+  <figure><figcaption>Bars show the median and whiskers mark p95. Each workload starts at zero and has its own time scale. Labels show median / p95.</figcaption><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable timing chart"><svg role="img" aria-labelledby="chart-title" viewBox="0 0 960 100" width="960" height="100" xmlns="http://www.w3.org/2000/svg"><title id="chart-title">Median timings and p95 for Data layout in memory does not matter</title><text x="12" y="31" class="chart-group">Rust · 1,000,000 · sum</text><g><title>Array of structs median 1.957 ms, p95 2.144 ms</title><text x="25" y="59">Array of structs</text><rect class="chart-bar variant-0" x="235" y="48" width="392.569" height="13"/><path class="chart-whisker" d="M 627.569 55 H 665.000 M 665.000 50 v 10"/><text x="685" y="59">1.957 ms / 2.144 ms</text></g><g><title>Struct of arrays median 78.061 µs, p95 85.814 µs</title><text x="25" y="80">Struct of arrays</text><rect class="chart-bar variant-1" x="235" y="69" width="15.659" height="13"/><path class="chart-whisker" d="M 250.659 76 H 252.214 M 252.214 71 v 10"/><text x="685" y="80">78.061 µs / 85.814 µs</text></g></svg></div></figure>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="All benchmark measurements"><table><thead><tr><th scope="col">Workload</th><th scope="col">Variant</th><th scope="col">Median</th><th scope="col">p95</th><th scope="col">Stddev</th><th scope="col">95% median CI</th><th scope="col">Speedup</th><th scope="col">Bytes</th></tr></thead><tbody><tr><th scope="row">Rust · 1,000,000 · sum</th><td>Array of structs</td><td>1.957 ms</td><td>2.144 ms</td><td>91.362 µs</td><td>1.936 ms – 1.995 ms</td><td>1.000×</td><td>—</td></tr><tr><th scope="row">Rust · 1,000,000 · sum</th><td>Struct of arrays</td><td>78.061 µs</td><td>85.814 µs</td><td>3.099 µs</td><td>77.983 µs – 78.178 µs</td><td>25.070×</td><td>—</td></tr></tbody></table></div>
+</section>
+<section id="verdict" class="experiment">
+  <div class="experiment-heading"><h2>Verdict</h2><span class="badge busted">BUSTED</span></div>
+  <p>For 1,000,000 eight-field records, array-of-structs / struct-of-arrays median: 25.07×.</p>
+  <p class="conditions"><strong>Conditions</strong> Shared Linux VM (AMD EPYC 9V74 80-Core Processor, 3 available logical CPUs, 2 CPU quota, Linux-6.18.64-x86_64-with-glibc2.41) · rustc 1.91.1 (ed61e7d7e 2025-11-07) · CPython 3.12.14</p>
+</section>
+</main>
+  <footer class="wrap">Made by PTS6845 — <a href="https://battingchart300.github.io">https://battingchart300.github.io</a></footer>
+</body>
+</html>

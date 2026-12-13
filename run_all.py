@@ -13,8 +13,8 @@ import tempfile
 
 import cpuinfo
 
-from generate_site import generate_site, write_readme
-from lab import EXPERIMENTS, ROOT, summarize, validate, verdict
+from lab import EXPERIMENTS, ROOT, scoped_verdict, statistics_v2, validate_v2
+from lab_v2 import STUDIES
 
 
 def load_json(path):
@@ -91,69 +91,148 @@ def machine_info(machine_class):
         "rust": rust.splitlines()[0],
         "rust_verbose": rust.strip(),
         "python": f"{platform.python_implementation()} {platform.python_version()}",
+        "python_recursion_limit": sys.getrecursionlimit(),
         "rustflags": os.environ.get("RUSTFLAGS", ""),
         "cargo_encoded_rustflags": os.environ.get("CARGO_ENCODED_RUSTFLAGS", ""),
     }
 
 
-def run(workers, machine_class):
-    started = datetime.now(timezone.utc).isoformat()
-    machine = machine_info(machine_class)
-    with tempfile.TemporaryDirectory(prefix="mythbusters-") as directory:
-        temporary = Path(directory)
-        criterion = temporary / "criterion"
-        python_json = temporary / "python.json"
-        log = temporary / "benchmark.log"
-        env = os.environ | {
-            "CRITERION_HOME": str(criterion),
-            "MYTH_WORKERS": str(workers),
-            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
-        }
-        print("Running Rust benchmarks (language, search and parallel)…", flush=True)
-        for bench in ("language", "search", "parallel"):
-            timed_command(["cargo", "bench", "--locked", "--offline", "--bench", bench], env, log)
-        print("Running Python benchmarks (language and parallel)…", flush=True)
-        timed_command(
-            [sys.executable, "-m", "pytest", "-p", "pytest_benchmark.plugin", "-o", "addopts=",
-             "--benchmark-only", "--benchmark-disable-gc", "--benchmark-json", str(python_json)],
-            env, log,
-        )
-        measurements = collect_rust(criterion) | collect_python(python_json)
+LEGACY_GROUPS = {
+    "rust-vs-python-speed": "language",
+    "binary-vs-linear-search": "search",
+    "parallel-always-faster": "parallel",
+}
+SLUGS = tuple(EXPERIMENTS) + tuple(STUDIES)
 
-    results_by_slug = {}
-    for slug, group in zip(EXPERIMENTS, ("language", "search", "parallel"), strict=True):
+
+def legacy_measurements(slug, temporary, env, rounds):
+    group = LEGACY_GROUPS[slug]
+    command = ["cargo", "bench", "--locked", "--offline", "--bench", group]
+    if rounds == 10:
+        command += ["--", "--sample-size", "10"]
+    timed_command(command, env, temporary / "rust.log")
+    measurements = collect_rust(Path(env["CRITERION_HOME"]))
+    if group != "search":
+        python_json = temporary / "python.json"
+        command = [
+            sys.executable, "-m", "pytest", "-p", "pytest_benchmark.plugin", "-o", "addopts=",
+            "--benchmark-only", "--benchmark-disable-gc", "--benchmark-json", str(python_json),
+            str(ROOT / "experiments" / slug),
+        ]
+        if rounds == 10:
+            command += ["-p", "legacy_quick"]
+        timed_command(command, env, temporary / "python.log")
+        measurements.update(collect_python(python_json))
+    return measurements
+
+
+def new_measurements(slug, temporary, env, rounds):
+    measurements = {}
+    rust = ["cargo", "run", "--quiet", "--locked", "--offline"]
+    python = [sys.executable]
+    script = ["-B", str(ROOT / "measure_python.py"), slug, str(rounds)]
+    optimized = ["--profile", "bench-o2", "--bin", "measure", "--", slug, str(rounds)]
+    if slug == "compiler-opt-matters":
+        commands = [
+            ("Rust Instant, Cargo dev −O0", rust + ["--bin", "measure", "--", slug, str(rounds), "debug"]),
+            ("Rust Instant, Cargo bench-o2", rust + optimized + ["release"]),
+            ("Python perf_counter_ns", python + script + ["normal"]),
+            ("Python perf_counter_ns, −O", python + ["-O"] + script + ["optimized"]),
+        ]
+    else:
+        commands = [("Rust Instant, Cargo bench-o2", rust + optimized)]
+        if STUDIES[slug].python:
+            commands.append(("Python perf_counter_ns", python + script))
+    for harness, command in commands:
+        log = temporary / "measurements.jsonl"
+        timed_command(command, env, log)
+        for line in log.read_text(encoding="utf-8").splitlines():
+            item = json.loads(line)
+            key = item.pop("id")
+            if key in measurements:
+                raise ValueError(f"Duplicate measurement: {key}")
+            measurements[key] = {"harness": harness, **item}
+    return measurements
+
+
+def warn_regressions(slug, current, baseline_path):
+    if not baseline_path.is_file():
+        print(f"::warning::{slug} has no committed baseline")
+        return
+    baseline = load_json(baseline_path)["measurements"]
+    for key, case in current["measurements"].items():
+        if key in baseline:
+            before = baseline[key]["summary"]["median_ns"]
+            ratio = case["summary"]["median_ns"] / before
+            if ratio > 1.15:
+                print(f"::warning::{slug} {key} median {ratio - 1:.1%} slower than reference")
+
+
+def run(slugs, workers, machine_class, quick=False, check_regressions=False):
+    rounds = 10 if quick else 30
+    machine = machine_info(machine_class)
+    output = ROOT / "target" / "mythbusters-quick" if quick else ROOT / "experiments"
+    for slug in slugs:
+        print(f"Running {slug} with {rounds} timed samples per case…", flush=True)
+        started = datetime.now(timezone.utc).isoformat()
+        with tempfile.TemporaryDirectory(prefix="mythbusters-") as directory:
+            temporary = Path(directory)
+            env = os.environ | {
+                "CRITERION_HOME": str(temporary / "criterion"),
+                "MYTH_WORKERS": str(workers),
+                "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+                "PYTEST_ADDOPTS": "",
+                "PYTHONOPTIMIZE": "",
+                "CARGO_PROFILE_DEV_OPT_LEVEL": "0",
+                "CARGO_PROFILE_BENCH_O2_OPT_LEVEL": "2",
+                "CARGO_TERM_COLOR": "never",
+            }
+            collect = legacy_measurements if slug in EXPERIMENTS else new_measurements
+            measurements = collect(slug, temporary, env, rounds)
         results = {
-            "schema_version": 1,
+            "schema_version": 2,
             "slug": slug,
             "started_utc": started,
-            "role": "indicative-ci" if os.environ.get("GITHUB_ACTIONS") == "true" else "local-run",
+            "role": "quick" if quick else "local-run",
+            "rounds": rounds,
             "machine": machine,
             "workers": workers,
             "measurements": {
-                key: value | {"summary": summarize(value["raw"])}
-                for key, value in sorted(measurements.items()) if key.startswith(f"{group}/")
+                key: value | {"summary": statistics_v2(value["raw"], rounds)}
+                for key, value in sorted(measurements.items())
             },
         }
-        validate(slug, results)
-        results["verdict"] = verdict(results)
-        results_by_slug[slug] = results
+        validate_v2(results)
+        results["verdict"] = scoped_verdict(results)
+        if check_regressions:
+            warn_regressions(slug, results, ROOT / "experiments" / slug / "results.json")
+        destination = output / slug / "results.json"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary_result = destination.with_suffix(".json.tmp")
+        temporary_result.write_text(json.dumps(results, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        temporary_result.replace(destination)
         print(f"{slug}: {results['verdict']['status']}", flush=True)
-
-    for slug, results in results_by_slug.items():
-        path = ROOT / "experiments" / slug / "results.json"
-        path.write_text(json.dumps(results, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-        write_readme(slug, results)
-    generate_site()
+        if not quick:
+            from generate_site import write_readme
+            write_readme(slug, results)
+    if not quick:
+        from generate_site import generate_site
+        generate_site(allow_missing=len(slugs) == 1)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--only", choices=SLUGS, help="run one experiment")
+    parser.add_argument("--quick", action="store_true", help="10 rounds in a separate output directory")
+    parser.add_argument("--check-regressions", action="store_true", help="warn when quick medians regress")
     parser.add_argument("--workers", type=int, default=2, choices=range(1, 65),
-                        metavar="1–64", help="pool size (default: 2)")
-    parser.add_argument("--machine-class", default="Local computer",
-                        help="machine description, e.g. Windows 11 desktop")
+                        metavar="1–64", help="legacy parallel pool size (default: 2)")
+    parser.add_argument("--machine-class", default="Local computer", help="machine description")
     options = parser.parse_args()
-    run(options.workers, options.machine_class)
+    if options.check_regressions and not options.quick:
+        parser.error("--check-regressions requires --quick")
+    run((options.only,) if options.only else SLUGS, options.workers, options.machine_class,
+        options.quick, options.check_regressions)
 
 
 if __name__ == "__main__":

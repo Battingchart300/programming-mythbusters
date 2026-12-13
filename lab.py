@@ -243,3 +243,70 @@ def verdict(results):
     else:
         status = "BUSTED"
     return {"status": status, "description": description, "conditions": conditions(results)}
+
+
+def median_interval(samples):
+    """Distribution-free two-sided order-statistic interval for the median."""
+    ordered = sorted(samples)
+    n = len(ordered)
+    lower = sum_tail = 0
+    for rank in range(n // 2):
+        sum_tail += math.comb(n, rank)
+        if sum_tail * 40 > 2**n:
+            break
+        lower = rank
+    return [ordered[lower], ordered[-1 - lower]]
+
+
+def statistics_v2(raw, rounds):
+    """Validate a measured batch series and add a median confidence interval."""
+    if rounds not in (10, 30) or len(raw["elapsed"]) != rounds:
+        raise ValueError(f"Expected {rounds} timed samples")
+    scale = {"ns": 1, "s": 1_000_000_000}[raw["unit"]]
+    iterations = raw["iterations"]
+    if len(iterations) != rounds or any(type(n) is not int or n < 1 for n in iterations):
+        raise ValueError("Invalid sample iteration counts")
+    samples = [duration * scale / count for duration, count in zip(raw["elapsed"], iterations)]
+    if not all(math.isfinite(sample) and sample > 0 for sample in samples):
+        raise ValueError("Sample durations must be finite and positive")
+    return {
+        "n": rounds,
+        "median_ns": statistics.median(samples),
+        "p95_ns": sorted(samples)[math.ceil(0.95 * rounds) - 1],
+        "stddev_ns": statistics.stdev(samples),
+        "median_ci95_ns": median_interval(samples),
+    }
+
+
+def scoped_verdict(results):
+    if results["slug"] in EXPERIMENTS:
+        return verdict(results)
+    from lab_v2 import verdict_v2
+    return verdict_v2(results, conditions(results))
+
+
+def validate_v2(results):
+    from lab_v2 import matrix
+    slug = results["slug"]
+    if results["schema_version"] == 1:
+        validate(slug, results)
+        return
+    if results["schema_version"] != 2:
+        raise ValueError(f"{slug} has an unexpected schema version")
+    if slug in EXPERIMENTS:
+        expected = {key for _, baseline, contender in comparisons(slug) for key in (baseline, contender)}
+    else:
+        expected = {
+            f"{language}/{size}/{task}/{variant}"
+            for language, size, task, variants in matrix(slug) for variant in variants
+        }
+    if expected != results["measurements"].keys():
+        missing = expected - results["measurements"].keys()
+        extra = results["measurements"].keys() - expected
+        raise ValueError(f"{slug} has wrong benchmark cases. Missing {missing}. Extra {extra}.")
+    rounds = results["rounds"]
+    if (rounds == 10) != (results["role"] == "quick"):
+        raise ValueError(f"{slug} has inconsistent run role and sample count")
+    for key, measurement in results["measurements"].items():
+        if statistics_v2(measurement["raw"], rounds) != measurement["summary"]:
+            raise ValueError(f"{key} summary does not match the raw samples")

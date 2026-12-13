@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Programming Mythbusters reproducible benchmarks.">
+  <title>Rust is always faster than Python</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap topbar">
+      <a href="./index.html" class="brand">Programming Mythbusters</a>
+      <nav aria-label="Page"><a href="./index.html">All myths</a><a href="#results">Results</a><a href="#verdict">Verdict</a></nav>
+    </div>
+    <div class="wrap hero"><h1 class="detail-title">Rust is always faster than Python</h1><span class="badge confirmed">CONFIRMED</span></div>
+  </header>
+  <main class="wrap">
+<section id="hypothesis"><h2>Hypothesis</h2><p>Rust is always faster than Python.</p></section>
+<section id="method"><h2>Method</h2>
+  <p>Both implementations sort 1,000,000 unsigned 32-bit values from the same LCG sequence (seed 0x6845, multiplier 1,664,525, increment 1,013,904,223, modulo 2³²) using their native stable sort. Timing includes copying and releasing the working array. Input generation is outside timing. Both implement the Sieve of Eratosthenes with explicit marking loops up to and including 1,000,000. Timing includes allocation, marking and a scan for the prime count and largest prime. This compares these implementations and standard representations (Rust Vec and Python list/bytearray).</p><p>The v0.1 harness uses Criterion flat samples after a 100 ms warm-up, and Python pytest-benchmark uses three warm-up rounds. Historical raw files are preserved. Their displayed confidence intervals are calculated from those original samples.</p>
+  <p class="run">Reference run · <time datetime="2026-12-03T21:41:17.625254+00:00">2026-12-03</time></p>
+</section>
+<section id="results"><h2>Results</h2>
+  <p>Speedup divides the first variant median by the displayed variant median for each workload.</p>
+  <figure><figcaption>Bars show the median and whiskers mark p95. Each workload starts at zero and has its own time scale. Labels show median / p95.</figcaption><div class="chart-scroll" tabindex="0" role="region" aria-label="Scrollable timing chart"><svg role="img" aria-labelledby="chart-title" viewBox="0 0 960 169" width="960" height="169" xmlns="http://www.w3.org/2000/svg"><title id="chart-title">Median timings and p95 for Rust is always faster than Python</title><text x="12" y="31" class="chart-group">Sort 1,000,000 integers</text><g><title>Python median 379.983 ms, p95 419.495 ms</title><text x="25" y="59">Python</text><rect class="chart-bar variant-0" x="235" y="48" width="389.499" height="13"/><path class="chart-whisker" d="M 624.499 55 H 665.000 M 665.000 50 v 10"/><text x="685" y="59">379.983 ms / 419.495 ms</text></g><g><title>Rust median 22.381 ms, p95 27.818 ms</title><text x="25" y="80">Rust</text><rect class="chart-bar variant-1" x="235" y="69" width="22.942" height="13"/><path class="chart-whisker" d="M 257.942 76 H 263.515 M 263.515 71 v 10"/><text x="685" y="80">22.381 ms / 27.818 ms</text></g><text x="12" y="100" class="chart-group">Primes through 1,000,000</text><g><title>Python median 75.555 ms, p95 85.383 ms</title><text x="25" y="128">Python</text><rect class="chart-bar variant-0" x="235" y="117" width="380.505" height="13"/><path class="chart-whisker" d="M 615.505 124 H 665.000 M 665.000 119 v 10"/><text x="685" y="128">75.555 ms / 85.383 ms</text></g><g><title>Rust median 2.516 ms, p95 2.906 ms</title><text x="25" y="149">Rust</text><rect class="chart-bar variant-1" x="235" y="138" width="12.673" height="13"/><path class="chart-whisker" d="M 247.673 145 H 249.634 M 249.634 140 v 10"/><text x="685" y="149">2.516 ms / 2.906 ms</text></g></svg></div></figure>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="All benchmark measurements"><table><thead><tr><th scope="col">Workload</th><th scope="col">Variant</th><th scope="col">Median</th><th scope="col">p95</th><th scope="col">Stddev</th><th scope="col">95% median CI</th><th scope="col">Speedup</th><th scope="col">Bytes</th></tr></thead><tbody><tr><th scope="row">Sort 1,000,000 integers</th><td>Python</td><td>379.983 ms</td><td>419.495 ms</td><td>18.210 ms</td><td>376.109 ms – 384.879 ms</td><td>1.000×</td><td>—</td></tr><tr><th scope="row">Sort 1,000,000 integers</th><td>Rust</td><td>22.381 ms</td><td>27.818 ms</td><td>2.637 ms</td><td>21.525 ms – 24.092 ms</td><td>16.978×</td><td>—</td></tr><tr><th scope="row">Primes through 1,000,000</th><td>Python</td><td>75.555 ms</td><td>85.383 ms</td><td>3.388 ms</td><td>74.297 ms – 76.189 ms</td><td>1.000×</td><td>—</td></tr><tr><th scope="row">Primes through 1,000,000</th><td>Rust</td><td>2.516 ms</td><td>2.906 ms</td><td>694.188 µs</td><td>2.477 ms – 2.634 ms</td><td>30.025×</td><td>—</td></tr></tbody></table></div>
+</section>
+<section id="verdict" class="experiment">
+  <div class="experiment-heading"><h2>Verdict</h2><span class="badge confirmed">CONFIRMED</span></div>
+  <p>Rust wins the million-integer sort by 16.98× (357.60 ms less median latency per call). Rust wins the sieve through one million by 30.02× (73.04 ms less median latency per call). Neither task meets the practical threshold for Python (within 10% or 1 ms of Rust&#x27;s median). Python is still close enough when the application can absorb the measured extra latency per call.</p>
+  <p class="conditions"><strong>Conditions</strong> Shared Linux VM (AMD EPYC 9V74 80-Core Processor, 3 available logical CPUs, 2 CPU quota, Linux-6.18.64-x86_64-with-glibc2.41) · rustc 1.91.1 (ed61e7d7e 2025-11-07) · CPython 3.12.14</p>
+</section>
+</main>
+  <footer class="wrap">Made by PTS6845 — <a href="https://battingchart300.github.io">https://battingchart300.github.io</a></footer>
+</body>
+</html>
